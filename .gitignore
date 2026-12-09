@@ -1,6 +1,9 @@
 .env
 
 test*
+!tests/
+!tests/**
+!.github/**
 *.log
 *.db
 
