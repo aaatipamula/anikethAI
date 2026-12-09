@@ -222,34 +222,9 @@
 
   "admin-getrss": {
     "hidden": true,
-    "cmd_desc": "Updates the RSS channel from some time ago.",
-    "params": [
-      {
-        "name": "days",
-        "optional": true,
-        "default": "0",
-        "data_type": "int",
-        "description": "How many days ago to pull posts from",
-        "notes": "Defaults to 0"
-      },
-      {
-        "name": "hours",
-        "optional": true,
-        "default": "12",
-        "data_type": "int",
-        "description": "How many hours ago to pull posts from",
-        "notes": "Defaults to 12"
-      },
-      {
-        "name": "minutes",
-        "optional": true,
-        "default": "0",
-        "data_type": "int",
-        "description": "How many hours ago to pull posts from",
-        "notes": "Defaults to 0"
-      }
-    ],
-    "usage": ["admin getrss", "admin getrss days=1 minutes=3"]
+    "cmd_desc": "Checks RSS feeds now, sending new posts and editing changed ones.",
+    "params": [],
+    "usage": ["admin getrss"]
   },
 
   "admin-setrss": {

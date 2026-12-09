@@ -1,17 +1,19 @@
 import asyncio
 import datetime as dt
+import hashlib
+import json
 import logging
 from asyncio import TimeoutError
-from typing import List, Tuple, Optional
+from typing import List, Optional
 
 import feedparser
-from discord import Embed, Game, TextChannel
+from discord import Embed, Game, HTTPException, TextChannel
 from discord.ext import commands, tasks
 from langchain.memory import ConversationBufferWindowMemory
 from openai.error import RateLimitError
 
 from chain import create_aniketh_ai
-from database import add_sent_post, is_post_sent
+from database import add_sent_post, get_sent_post, update_sent_post_hash
 from ext.embeds import (
     admin_dashboard,
     cmd_error,
@@ -22,14 +24,22 @@ from ext.embeds import (
 from topicQueue import TopicQueue
 from util import LowerStr
 
-UPDATE_WAIT = 4  # How long to wait in-between RSS updates
+UPDATE_WAIT = 4  # How long to wait in-between status updates
+RSS_UPDATE_WAIT = 1  # How often (hours) to check RSS feeds
+RSS_BATCH_SIZE = 5  # Max embeds per RSS message
 
 
-# Defaults to 12 hours ago
-class TimeFlags(commands.FlagConverter):
-    days: int = 0
-    hours: int = 12
-    minutes: int = 0
+def _entry_datetime(entry) -> dt.datetime | None:
+    # NOTE: feedparser library is horribly typed
+    parsed = entry.get("published_parsed") or entry.get("updated_parsed")
+    if not parsed:
+        return None
+    return dt.datetime(*parsed[:6], tzinfo=dt.timezone.utc)
+
+
+def _embed_hash(embed: Embed) -> str:
+    payload = json.dumps(embed.to_dict(), sort_keys=True, default=str)
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 class AdminCog(commands.Cog):
@@ -55,7 +65,7 @@ class AdminCog(commands.Cog):
         self.rss_file = rss_file
         self.rss_feeds: List[str] = rss_feeds or []
         self.rss_channel_id = rss_channel_id or log_channel_id
-        self.rss_last_updated = dt.datetime.now(tz=dt.timezone.utc)
+        self.rss_lock = asyncio.Lock()
         self.read_rss_file()
 
         # Set state
@@ -83,50 +93,137 @@ class AdminCog(commands.Cog):
     def read_rss_file(self):
         with open(self.rss_file, "r") as f:
             for line in f:
-                line.strip()
-                self.rss_feeds.append(line)
+                line = line.strip()
+                if line:
+                    self.rss_feeds.append(line)
 
     def write_rss_file(self):
         with open(self.rss_file, "w") as f:
             f.write("\n".join(self.rss_feeds))
 
-    async def get_rss_updates(
-        self, time_flags: TimeFlags | None = None
-    ) -> Tuple[List[Tuple[str, Embed]], List[str]]:
-        posts = []
-        invalid_urls = []
-
-        # Some time ago...
-        if time_flags:
-            self.rss_last_updated -= dt.timedelta(
-                days=time_flags.days, hours=time_flags.hours, minutes=time_flags.minutes
-            )
+    async def fetch_rss_entries(self) -> tuple[list[tuple[str, Embed]], list[str]]:
+        """Fetch every entry from every feed, oldest first."""
+        entries: list[tuple[str, Embed]] = []
+        invalid_urls: list[str] = []
 
         for url in self.rss_feeds:
             source = await asyncio.to_thread(feedparser.parse, url)
             if source.bozo:
-                exc = source.bozo_exception
-                self.logger.error(exc.getMessage())  # type: ignore
+                self.logger.error(f"Failed to parse {url}: {source.bozo_exception}")
                 invalid_urls.append(url)
                 continue
 
-            # NOTE: feedparser library is horribly typed
-            for entry in source.entries:
-                published_dt = dt.datetime(
-                    *entry["published_parsed"][:6],  # type: ignore
-                    tzinfo=dt.timezone.utc,
-                )
-                if published_dt >= self.rss_last_updated:
-                    post_id = entry.get("id") or entry.get("link", url)
-                    if not is_post_sent(post_id):
-                        posts.insert(
-                            0, (post_id, rss_embed(entry, published_dt, post_id))
-                        )
-                else:
-                    break  # We can ignore the rest of the posts
+            # Feeds list newest first; reverse so we post in chronological order
+            for entry in reversed(source.entries):
+                post_id = entry.get("id") or entry.get("link") or url
+                embed = rss_embed(entry, _entry_datetime(entry), post_id)  # type: ignore
+                entries.append((post_id, embed))
 
-        self.rss_last_updated = dt.datetime.now(tz=dt.timezone.utc)
-        return posts, invalid_urls
+        return entries, invalid_urls
+
+    async def edit_rss_post(
+        self, channel_id: int, message_id: int, post_id: str, embed: Embed
+    ) -> bool:
+        """Replace the embed for post_id in an already-sent message."""
+        channel = self.bot.get_channel(channel_id)
+        if not isinstance(channel, TextChannel):
+            self.logger.warning(
+                f"RSS channel {channel_id} for post {post_id} not found"
+            )
+            return False
+        try:
+            msg = await channel.fetch_message(message_id)
+        except HTTPException as err:
+            self.logger.warning(
+                f"Could not fetch RSS message {message_id} for post {post_id}: {err}"
+            )
+            return False
+
+        # Messages may hold several posts; swap only the matching embed
+        matched = False
+        embeds: list[Embed] = []
+        for e in msg.embeds:
+            if e.footer and e.footer.text == post_id:
+                embeds.append(embed)
+                matched = True
+            else:
+                embeds.append(e)
+        if not matched:
+            if len(msg.embeds) > 1:
+                self.logger.warning(
+                    f"Could not find post {post_id} in message {message_id}"
+                )
+                return False
+            embeds = [embed]
+
+        try:
+            await msg.edit(embeds=embeds)
+        except HTTPException as err:
+            self.logger.error(f"Failed to edit RSS post {post_id}: {err}")
+            return False
+        return True
+
+    async def sync_rss(self) -> tuple[int, int, list[str]]:
+        """Send new posts and edit changed ones. Posts are never deleted.
+
+        Returns (sent, edited, invalid_urls).
+        """
+        async with self.rss_lock:
+            entries, invalid_urls = await self.fetch_rss_entries()
+
+            new_posts: list[tuple[str, Embed, str]] = []
+            seen: set[str] = set()
+            edited = 0
+
+            for post_id, embed in entries:
+                if post_id in seen:
+                    continue
+                seen.add(post_id)
+
+                content_hash = _embed_hash(embed)
+                record = get_sent_post(post_id)
+
+                if record is None:
+                    new_posts.append((post_id, embed, content_hash))
+                elif record.content_hash is None:
+                    # Sent before hashes were tracked; record the current baseline
+                    update_sent_post_hash(post_id, content_hash)
+                elif record.content_hash != content_hash:
+                    channel_id = record.channel_id or self.rss_channel_id
+                    if await self.edit_rss_post(
+                        channel_id, record.message_id, post_id, embed
+                    ):
+                        update_sent_post_hash(post_id, content_hash)
+                        edited += 1
+
+            channel = self.rss_channel
+            for start in range(0, len(new_posts), RSS_BATCH_SIZE):
+                batch = new_posts[start : start + RSS_BATCH_SIZE]
+                msg = await channel.send(embeds=[embed for _, embed, _ in batch])
+                now = dt.datetime.now(tz=dt.timezone.utc)
+                for post_id, _, content_hash in batch:
+                    add_sent_post(post_id, msg.id, channel.id, content_hash, now)
+
+            return len(new_posts), edited, invalid_urls
+
+    async def run_rss_update(self) -> None:
+        try:
+            sent, edited, errs = await self.sync_rss()
+        except AttributeError as err:
+            await self.log_channel.send(
+                embed=cmd_error(
+                    f"There was an error grabbing some post information:\n\n{err}"
+                )
+            )
+            return
+
+        if errs:
+            f_errs = ", ".join(errs)
+            await self.log_channel.send(
+                embed=cmd_error(f"The following are invalid URLS:\n\n{f_errs}")
+            )
+
+        self.logger.info(f"RSS: sent {sent}, edited {edited} in #{self.rss_channel}")
 
     @tasks.loop(hours=UPDATE_WAIT)
     async def set_status(self):
@@ -141,35 +238,9 @@ class AdminCog(commands.Cog):
         game = Game(message)
         await self.bot.change_presence(activity=game)
 
-    @tasks.loop()
+    @tasks.loop(hours=RSS_UPDATE_WAIT)
     async def update_rss_channel(self):
-        try:
-            posts, errs = await self.get_rss_updates()
-        except AttributeError as err:
-            await self.log_channel.send(
-                embed=cmd_error(
-                    f"There was an error grabbing some post information:\n\n{err}"
-                )
-            )
-            return
-
-        if errs:
-            f_errs = ", ".join(errs)
-            await self.log_channel.send(
-                embed=cmd_error(f"The following are invalid URLS:\n\n{f_errs}")
-            )
-
-        start = 0
-        while start < len(posts):
-            stop = start + 5 if start + 5 < len(posts) else len(posts)
-            batch = posts[start:stop]
-            msg = await self.rss_channel.send(embeds=[embed for _, embed in batch])
-            now = dt.datetime.now(tz=dt.timezone.utc)
-            for post_id, _ in batch:
-                add_sent_post(post_id, msg.id, now)
-            start = stop
-
-        self.logger.info(f"Sent {len(posts)} to #{self.rss_channel}")
+        await self.run_rss_update()
 
     @commands.group(pass_context=True)
     async def admin(self, ctx: commands.Context):
@@ -178,32 +249,9 @@ class AdminCog(commands.Cog):
             await ctx.send(embed=embed)
 
     @admin.command(name="getrss")
-    async def get_rss_from(self, _: commands.Context, time_flags: TimeFlags):
-        try:
-            posts, errs = await self.get_rss_updates(time_flags)
-        except AttributeError as err:
-            await self.log_channel.send(
-                embed=cmd_error(
-                    f"There was an error grabbing some post information:\n\n{err}"
-                )
-            )
-            return
-
-        if errs:
-            f_errs = ", ".join(errs)
-            await self.log_channel.send(
-                embed=cmd_error(f"The following are invalid URLS:\n\n{f_errs}")
-            )
-
-        start = 0
-        while start < len(posts):
-            stop = start + 5 if start + 5 < len(posts) else len(posts)
-            batch = posts[start:stop]
-            msg = await self.rss_channel.send(embeds=[embed for _, embed in batch])
-            now = dt.datetime.now(tz=dt.timezone.utc)
-            for post_id, _ in batch:
-                add_sent_post(post_id, msg.id, now)
-            start = stop
+    async def get_rss_now(self, ctx: commands.Context):
+        await self.run_rss_update()
+        await ctx.send(embed=info_msg("Checked RSS feeds."))
 
     @admin.command(name="setrss")
     async def set_rss_channel(self, ctx: commands.Context, chan: TextChannel):

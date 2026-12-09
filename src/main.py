@@ -1,5 +1,4 @@
 import logging
-import os
 import sys
 from os.path import dirname, join
 
@@ -8,14 +7,14 @@ from discord.ext import commands
 from dotenv import load_dotenv
 
 from admin import AdminCog
-from database import BaseModel, engine
+from database import migrate_db
 from ext.embeds import (
     bot_error,
     cmd_error,
 )
 from topicQueue import QueueError, TopicQueue
 from users import UserCog
-from util import normalize_tz, get_env
+from util import get_env
 
 load_dotenv()
 
@@ -24,7 +23,6 @@ TOKEN = get_env("TOKEN")
 ABOUT_ME = get_env("ABOUT_ME")
 COMMAND_PREFIX = get_env("COMMAND_PREFIX")
 TIMEZONE = get_env("TIMEZONE")
-START_HOUR = int(os.environ.get("START_HOUR", "10"))
 DUMP_CHANNEL = int(get_env("DUMP_CHANNEL"))
 COUNTING_CHANNEL = int(get_env("COUNTING_CHANNEL"))
 RSS_CHANNEL = int(get_env("RSS_CHANNEL"))
@@ -74,7 +72,7 @@ user_cog = UserCog(
 )
 
 # Create the user db
-BaseModel.metadata.create_all(engine)
+migrate_db()
 
 
 @client.event
@@ -84,13 +82,13 @@ async def on_ready():
     if "UserCog" not in client.cogs:
         await client.add_cog(user_cog)
 
-    times = normalize_tz(TIMEZONE, START_HOUR)
-    admin_cog.update_rss_channel.change_interval(time=times)
-    admin_cog.update_rss_channel.start()
-    bot_logger.info("Started RSS task.")
+    if not admin_cog.update_rss_channel.is_running():
+        admin_cog.update_rss_channel.start()
+        bot_logger.info("Started RSS task.")
 
-    admin_cog.set_status.start()
-    bot_logger.info("Started status task.")
+    if not admin_cog.set_status.is_running():
+        admin_cog.set_status.start()
+        bot_logger.info("Started status task.")
 
     bot_logger.info("AnikethAI is ready...")
 

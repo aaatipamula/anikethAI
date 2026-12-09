@@ -16,7 +16,6 @@ COMMAND_PREFIX=  # e.g. "!"
 DUMP_CHANNEL=    # Discord channel ID for error logging
 ABOUT_ME=        # Bot description shown in help
 TIMEZONE=        # pytz timezone string, e.g. "America/Chicago"
-START_HOUR=      # Hour (0-23) for first daily RSS post
 ```
 
 ## Running
@@ -48,14 +47,13 @@ All source lives in `src/`. The entry point is `main.py`, which:
 
 **Key modules:**
 - `chain.py` — builds the LangChain `LLMChain` with the system prompt and `ConversationBufferWindowMemory`. Call `create_aniketh_ai(memory)` to get a chain; call `chain.predict(user_message=...)` to generate responses.
-- `database.py` — SQLite via SQLAlchemy. Two tables: `Users` (stores per-channel conversation memory as JSON) and `StarredMessages` (maps original message ID → starboard message ID). Call `get_user_mem(channel_id)` / `dump_user_mem(channel_id, mem)` around every AI response.
+- `database.py` — SQLite via SQLAlchemy. Tables: `Users` (per-channel conversation memory as JSON, plus bank balance), `StarredMessages` (original message ID → starboard message ID), and `SentPosts` (RSS post ID → sent message/channel and a content hash). `migrate_db()` creates tables and adds new columns. Call `get_user_mem(channel_id)` / `dump_user_mem(channel_id, mem)` around every AI response.
 - `topicQueue.py` — in-memory queue of topics (max 30, max 50 chars each). `pick_topic()` removes and returns a random topic, falling back to a default string if empty.
 - `ext.py` — all Discord embed builders plus the `help_command` function. Help content is driven by `src/data/commands.json`.
 - `consts.py` — `NO_TOKENS` (rate-limit fallback messages) and `RANDOM_REPLYS` (probabilistic keyword triggers).
-- `util.py` — `normalize_tz` converts a pytz timezone + start hour into four `datetime.time` objects spaced 6 hours apart (used to schedule RSS updates).
 
 **Cog responsibilities:**
-- `AdminCog` — owner-only commands under the `admin` group. Manages RSS feeds (stored in `src/data/rss.txt`), controls background loops, sets starboard config on `UserCog`, and handles bot lock/unlock.
+- `AdminCog` — owner-only commands under the `admin` group. Manages RSS feeds (stored in `src/data/rss.txt`) — checked hourly; unseen posts are sent, posts whose embed content changed are edited in place, and sent posts are never deleted — controls background loops, sets starboard config on `UserCog`, and handles bot lock/unlock.
 - `UserCog` — user-facing commands (`request`, `rm`, `topics`, `help`) plus `on_message` (AI reply when mentioned) and `on_reaction_add`/`on_reaction_remove` (starboard logic).
 
 **Data files** (all under `src/data/`):
