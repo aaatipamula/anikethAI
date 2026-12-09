@@ -239,9 +239,9 @@ class UserCog(commands.Cog):
             await ctx.channel.send(embed=err_msg)
             return
 
+        update_user_moner(ctx.author.id, from_user_moner - amount)
         to_user_moner = get_user_moner(target.id)
-        to_user_moner += amount
-        update_user_moner(target.id, to_user_moner)
+        update_user_moner(target.id, to_user_moner + amount)
 
         embed = info_msg(
             f"Transfered ${amount:,d} from `{ctx.author.display_name}` to `{target.display_name}`\n"
@@ -324,6 +324,11 @@ class UserCog(commands.Cog):
             elif reaction.count > self.star_threshold:
                 star_embed = star_message(reaction.message, reaction.count)
                 board_id = get_board_message_id(reaction.message.id)
+                if not board_id:
+                    # e.g. threshold was lowered after the message got stars
+                    board_message = await self.starboard.send(embed=star_embed)
+                    add_starred_message(reaction.message.id, board_message.id)
+                    return
                 message = await self.starboard.fetch_message(board_id)
                 await message.edit(embed=star_embed)
 
@@ -335,13 +340,15 @@ class UserCog(commands.Cog):
             elif self.starboard == reaction.message.channel:
                 return
 
+            board_id = get_board_message_id(reaction.message.id)
+            if not board_id:
+                return  # Never made it to the starboard
+
             if reaction.count < self.star_threshold:
-                board_id = get_board_message_id(reaction.message.id)
                 remove_starred_message(reaction.message.id)
                 message = await self.starboard.fetch_message(board_id)
                 await message.delete()
             else:
                 star_embed = star_message(reaction.message, reaction.count)
-                board_id = get_board_message_id(reaction.message.id)
                 message = await self.starboard.fetch_message(board_id)
                 await message.edit(embed=star_embed)

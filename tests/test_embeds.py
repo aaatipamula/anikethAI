@@ -44,11 +44,6 @@ class TestGenericEmbeds:
         assert e.title == "Topics in queue:"
         assert "cats" in e.description and "dogs" in e.description
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="BUG: topic_msg numbers topics from 0, but `rm` removes by 1-based "
-        "index, so `rm 1` removes the topic displayed as 1 (the second one).",
-    )
     def test_topic_msg_numbering_matches_rm_indices(self):
         assert topic_msg(["cats", "dogs"]).description == "1. cats\n2. dogs"
 
@@ -262,13 +257,6 @@ class TestHelp:
         assert e.title == "Bot Error"
         assert admin is None
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AttributeError,
-        reason='BUG: commands.json contains a top-level "$schema" string, and '
-        "help_command iterates every key calling command.get(...), so the general "
-        "help command crashes.",
-    )
     def test_general_help(self):
         e, admin = help_command("general", "about me", is_owner=True)
         assert e.description == "about me"

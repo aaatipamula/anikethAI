@@ -108,7 +108,7 @@ class TopicQueue:
             raise LengthError("Topics must be under 50 characters.")
         elif topic in self._topics:
             raise InQueue("Topic is already in queue.")
-        elif len(self._topics) > 30:
+        elif len(self._topics) >= 30:
             raise FullQueue("Cannot add more topics!")
 
         self._topics.append(topic)

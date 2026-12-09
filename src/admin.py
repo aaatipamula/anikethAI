@@ -354,12 +354,20 @@ class AdminCog(commands.Cog):
 
     @admin.command()
     async def starboard(self, ctx: commands.Context, channel: TextChannel):
-        self.starboard_id = channel.id
+        user_cog = self.bot.get_cog("UserCog")
+        if user_cog is None:
+            await ctx.send(embed=cmd_error("UserCog is not loaded."))
+            return
+        user_cog._starboard_id = channel.id  # type: ignore
         await ctx.send(embed=info_msg(f"Set starboard to {channel}"))
 
     @admin.command()
     async def minstars(self, ctx: commands.Context, minstars: int):
-        self.star_threshold = minstars
+        user_cog = self.bot.get_cog("UserCog")
+        if user_cog is None:
+            await ctx.send(embed=cmd_error("UserCog is not loaded."))
+            return
+        user_cog.star_threshold = minstars  # type: ignore
         await ctx.send(embed=info_msg(f"Set minimum stars to {minstars}"))
 
     # check if commands are locked

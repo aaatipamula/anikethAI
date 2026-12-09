@@ -44,7 +44,7 @@ def convert_rank(argument: str) -> Rank | None:
             return Rank.EIGHT
         case "9" | "nine":
             return Rank.NINE
-        case "10" | "nine":
+        case "10" | "ten":
             return Rank.TEN
         case "j" | "jack":
             return Rank.JACK

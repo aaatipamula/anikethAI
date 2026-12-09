@@ -572,11 +572,6 @@ class TestSetStatus:
         assert activity.name == "I require sustenance 😐"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: `admin starboard`/`admin minstars` set starboard_id/star_threshold "
-    "on AdminCog itself, so UserCog (which owns the starboard logic) never sees them.",
-)
 async def test_admin_starboard_configures_user_cog(cog, bot):
     from users import UserCog
 
@@ -589,3 +584,11 @@ async def test_admin_starboard_configures_user_cog(cog, bot):
 
     assert user_cog._starboard_id == 321
     assert user_cog.star_threshold == 5
+    assert not hasattr(cog, "starboard_id")
+
+
+async def test_admin_starboard_without_user_cog(cog, bot):
+    bot.get_cog.side_effect = lambda name: None
+    c = ctx()
+    await cog.starboard.callback(cog, c, make_text_channel(321))
+    assert "not loaded" in c.send.await_args.kwargs["embed"].description

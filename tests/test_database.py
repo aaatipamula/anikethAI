@@ -131,53 +131,43 @@ class TestBanking:
         assert db.reload_user_account(10) == database.DEFAULT_MONERS
         assert db.get_user_moner(10) == database.DEFAULT_MONERS
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=TypeError,
-        reason="BUG: SQLite returns naive datetimes for last_reload (and the "
-        "column default is the naive datetime.now), but reload_user_account "
-        "compares against datetime.now(tz=UTC), raising TypeError for any "
-        "existing user on the default SQLite database.",
-    )
-    def test_reload_existing_user_on_sqlite(self, db):
-        db.get_user_moner(10)
-        db.reload_user_account(10)
-
 
 class TestReloadRule:
-    """The 24h reload rule, exercised with naive datetimes so it runs on SQLite.
+    """The 24h reload rule on SQLite, which stores datetimes without tzinfo."""
 
-    reload_user_account calls datetime.now(tz=UTC); patching UTC to None makes
-    that a naive local time, matching what SQLite stores and returns.
-    """
-
-    @pytest.fixture(autouse=True)
-    def naive_now(self, monkeypatch):
-        monkeypatch.setattr(database, "UTC", None)
+    def test_existing_user_on_sqlite(self, db):
+        db.get_user_moner(10)
+        assert db.reload_user_account(10) == 0
 
     def test_not_eligible_within_24h(self, db):
         db.get_user_moner(1)
-        _set_last_reload(1, datetime.now() - timedelta(hours=23))
+        _set_last_reload(1, datetime.now(tz=timezone.utc) - timedelta(hours=23))
         assert db.reload_user_account(1) == 0
         assert db.get_user_moner(1) == database.DEFAULT_MONERS
 
     def test_reload_after_24h_adds_half_default(self, db):
         db.get_user_moner(1)
         db.update_user_moner(1, 20)
-        before = datetime.now() - timedelta(days=1, minutes=1)
+        before = datetime.now(tz=timezone.utc) - timedelta(days=1, minutes=1)
         _set_last_reload(1, before)
 
         assert db.reload_user_account(1) == database.DEFAULT_MONERS // 2
         last_reload, moners = db.get_user_bank_info(1)
         assert moners == 20 + database.DEFAULT_MONERS // 2
-        assert last_reload > before + timedelta(days=1)
+        assert last_reload.replace(tzinfo=timezone.utc) > before + timedelta(days=1)
 
     def test_cannot_reload_twice(self, db):
         db.get_user_moner(1)
-        _set_last_reload(1, datetime.now() - timedelta(days=2))
+        _set_last_reload(1, datetime.now(tz=timezone.utc) - timedelta(days=2))
         assert db.reload_user_account(1) == database.DEFAULT_MONERS // 2
         assert db.reload_user_account(1) == 0
         assert db.get_user_moner(1) == database.DEFAULT_MONERS * 3 // 2
+
+    def test_naive_values_treated_as_utc(self, db):
+        db.get_user_moner(1)
+        naive = datetime.now(tz=timezone.utc).replace(tzinfo=None)
+        _set_last_reload(1, naive - timedelta(hours=1))
+        assert db.reload_user_account(1) == 0
 
 
 class TestSentPosts:

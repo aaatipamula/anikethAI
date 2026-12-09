@@ -79,11 +79,6 @@ class TestConverters:
     def test_convert_rank(self, arg, rank):
         assert convert_rank(arg) is rank
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason='BUG: convert_rank matches `"10" | "nine"` for TEN, so "ten" is '
-        "not recognised (copy-paste typo).",
-    )
     def test_convert_rank_ten_word(self):
         assert convert_rank("ten") is Rank.TEN
 
