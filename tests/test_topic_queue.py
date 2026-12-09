@@ -73,11 +73,6 @@ class TestAdd:
         with pytest.raises(FullQueue):
             q.add_topic("one more")
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="BUG: add_topic checks `len > 30`, so a 31st topic is accepted "
-        "even though the queue is documented as max 30.",
-    )
     def test_max_30_topics(self):
         q = TopicQueue([f"t{i}" for i in range(30)])
         with pytest.raises(FullQueue):

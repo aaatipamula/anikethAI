@@ -44,7 +44,7 @@ def info_msg(desc: str):
 
 
 def topic_msg(topics: List[str]) -> discord.Embed:
-    desc = "\n".join([f"{num}. {topic}" for num, topic in enumerate(topics)])
+    desc = "\n".join([f"{num}. {topic}" for num, topic in enumerate(topics, 1)])
     a = discord.Embed(color=EMBED_COLOR, title="Topics in queue:", description=desc)
     return a
 
@@ -271,6 +271,11 @@ def format_command(name: str, command: CommandHelp) -> discord.Embed:
 
 
 # help command, scalable through the commands.json file
+def cmd_entries():
+    """Command entries from commands.json, skipping metadata keys like "$schema"."""
+    return ((k, v) for k, v in commands.items() if isinstance(v, dict))
+
+
 def help_command(
     opt: str, about_me: str, is_owner: bool = False
 ) -> Tuple[discord.Embed, discord.Embed | None]:
@@ -281,7 +286,7 @@ def help_command(
         cmdEmbed = discord.Embed(
             title=random.choice(messages), color=EMBED_COLOR, description=about_me
         )
-        for name, command in commands.items():
+        for name, command in cmd_entries():
             if not command.get("hidden"):
                 cmdEmbed.add_field(
                     name=name, value=command.get("cmd_desc"), inline=False
@@ -293,7 +298,7 @@ def help_command(
                 color=EMBED_COLOR,
                 description="Commands for the owner to use.",
             )
-            for name, command in commands.items():
+            for name, command in cmd_entries():
                 if command.get("hidden") and is_owner:
                     adminEmbed.add_field(
                         name=name, value=command.get("cmd_desc"), inline=False

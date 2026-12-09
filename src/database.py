@@ -37,7 +37,7 @@ class User(BaseModel):
     memory: Mapped[str] = mapped_column(Text(), default="{}")
     moner: Mapped[int] = mapped_column(Integer(), default=DEFAULT_MONERS)
     last_reload: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=datetime.now
+        DateTime(timezone=True), default=lambda: datetime.now(tz=UTC)
     )
 
 
@@ -183,6 +183,9 @@ def reload_user_account(user_id: int) -> int:
             return DEFAULT_MONERS
 
         user_moner, user_last_reloaded = user_info
+        # SQLite drops tzinfo; stored values are UTC
+        if user_last_reloaded.tzinfo is None:
+            user_last_reloaded = user_last_reloaded.replace(tzinfo=UTC)
 
         # Reloaded amount is 1/2 the default loaded amount
         if datetime.now(tz=UTC) > user_last_reloaded + timedelta(days=1):

@@ -267,15 +267,19 @@ class TestStarboard:
 
         board_msg.edit.assert_awaited_once_with(embed="embed:3")
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="BUG: removing a star from a message that never reached the "
-        "threshold looks up board message id 0 and calls fetch_message(0), "
-        "which raises NotFound in the reaction listener.",
-    )
+    async def test_above_threshold_without_board_message_posts(self, cog, channels, db):
+        # e.g. threshold lowered after the message already had stars
+        channels[STARBOARD_ID].send.return_value = MagicMock(id=999)
+        await cog.on_reaction_add(self.reaction(channels, 5), None)
+        channels[STARBOARD_ID].send.assert_awaited_once_with(embed="embed:5")
+        channels[STARBOARD_ID].fetch_message.assert_not_awaited()
+        assert db.get_board_message_id(555) == 999
+
     async def test_remove_on_never_starred_message(self, cog, channels, db):
         channels[STARBOARD_ID].fetch_message.side_effect = not_found()
         await cog.on_reaction_remove(self.reaction(channels, 1), None)
+        await cog.on_reaction_remove(self.reaction(channels, 5), None)
+        channels[STARBOARD_ID].fetch_message.assert_not_awaited()
 
 
 class TestTopicCommands:
@@ -391,17 +395,20 @@ class TestBankCommands:
         assert db.get_user_moner(2) == 600
         assert "Transfered $100" in c.send.await_args.kwargs["embed"].description
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="BUG: `bank transfer` adds the amount to the target but never "
-        "deducts it from the sender, creating money out of thin air.",
-    )
     async def test_transfer_debits_sender(self, cog, db):
         db.get_user_moner(1)
         await cog.transfer_amount.callback(
             cog, ctx(), 100, MagicMock(id=2, display_name="bob")
         )
         assert db.get_user_moner(1) == 400
+        assert db.get_user_moner(2) == 600
+
+    async def test_transfer_to_self_is_noop(self, cog, db):
+        db.get_user_moner(1)
+        await cog.transfer_amount.callback(
+            cog, ctx(), 100, MagicMock(id=1, display_name="me")
+        )
+        assert db.get_user_moner(1) == 500
 
     async def test_transfer_more_than_balance(self, cog, db):
         c = ctx()
