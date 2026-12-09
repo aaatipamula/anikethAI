@@ -13,6 +13,8 @@ from sqlalchemy import (
     update,
     delete,
     create_engine,
+    inspect,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, mapped_column, Session, Mapped
 from discord.ext.commands import CommandError
@@ -52,6 +54,23 @@ class SentPost(BaseModel):
     id: Mapped[str] = mapped_column(Text(), primary_key=True)
     message_id: Mapped[int] = mapped_column(BigInteger())
     sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    channel_id: Mapped[int | None] = mapped_column(BigInteger(), nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(Text(), nullable=True)
+
+
+def migrate_db() -> None:
+    """Create tables and add columns introduced after a table was first created."""
+    BaseModel.metadata.create_all(engine)
+    existing = {c["name"] for c in inspect(engine).get_columns(SentPost.__tablename__)}
+    new_columns = {"channel_id": "BIGINT", "content_hash": "TEXT"}
+    with engine.begin() as conn:
+        for name, col_type in new_columns.items():
+            if name not in existing:
+                conn.execute(
+                    text(
+                        f"ALTER TABLE {SentPost.__tablename__} ADD COLUMN {name} {col_type}"
+                    )
+                )
 
 
 ###############
@@ -194,13 +213,38 @@ def get_user_bank_info(user_id: int) -> tuple[datetime, int]:
 ###################
 
 
-def is_post_sent(post_id: str) -> bool:
-    stmt = select(SentPost.id).where(SentPost.id == post_id)
+def get_sent_post(post_id: str) -> SentPost | None:
     with Session(engine) as session:
-        return session.execute(stmt).first() is not None
+        post = session.get(SentPost, post_id)
+        if post:
+            session.expunge(post)
+        return post
 
 
-def add_sent_post(post_id: str, message_id: int, sent_at: datetime) -> None:
+def add_sent_post(
+    post_id: str,
+    message_id: int,
+    channel_id: int,
+    content_hash: str,
+    sent_at: datetime,
+) -> None:
     with Session(engine) as session:
-        session.add(SentPost(id=post_id, message_id=message_id, sent_at=sent_at))
+        session.add(
+            SentPost(
+                id=post_id,
+                message_id=message_id,
+                channel_id=channel_id,
+                content_hash=content_hash,
+                sent_at=sent_at,
+            )
+        )
+        session.commit()
+
+
+def update_sent_post_hash(post_id: str, content_hash: str) -> None:
+    stmt = (
+        update(SentPost).where(SentPost.id == post_id).values(content_hash=content_hash)
+    )
+    with Session(engine) as session:
+        session.execute(stmt)
         session.commit()

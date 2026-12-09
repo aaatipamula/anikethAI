@@ -69,7 +69,7 @@ def loop_status(
 
 
 def rss_embed(
-    post: dict[str, str], timestamp: datetime.datetime, post_id: str
+    post: dict[str, str], timestamp: datetime.datetime | None, post_id: str
 ) -> discord.Embed:
     desc = HtmlToMarkdown.parse_html(post.get("description", ""))
 
