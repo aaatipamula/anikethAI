@@ -63,12 +63,16 @@ def migrate_db() -> None:
     BaseModel.metadata.create_all(engine)
     existing = {c["name"] for c in inspect(engine).get_columns(SentPost.__tablename__)}
     new_columns = {"channel_id": "BIGINT", "content_hash": "TEXT"}
+    # Quote identifiers so mixed-case table names match on case-sensitive
+    # backends (Postgres folds unquoted names to lowercase).
+    preparer = engine.dialect.identifier_preparer
+    table = preparer.format_table(SentPost.__table__)
     with engine.begin() as conn:
         for name, col_type in new_columns.items():
             if name not in existing:
                 conn.execute(
                     text(
-                        f"ALTER TABLE {SentPost.__tablename__} ADD COLUMN {name} {col_type}"
+                        f"ALTER TABLE {table} ADD COLUMN {preparer.quote(name)} {col_type}"
                     )
                 )
 
