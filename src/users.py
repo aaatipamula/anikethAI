@@ -1,14 +1,14 @@
 from datetime import datetime
 from pytz import timezone, utc, UnknownTimeZoneError
-from asyncio import sleep as asyncSleep
+from asyncio import sleep as asyncSleep, to_thread
 from random import choice as randChoice
 from typing import Optional, Tuple, Union
 
 from discord import Message, Reaction, TextChannel, User, Member
 from discord.ext import commands
-from openai.error import RateLimitError
 
-from chain import create_aniketh_ai
+from chain import RateLimitError, create_aniketh_ai
+from chat_context import DEFAULT_HISTORY_LIMIT, build_context
 from consts import NO_TOKENS, RANDOM_REPLYS
 from gambling import (
     deal_cards,
@@ -20,8 +20,6 @@ from gambling import (
 from topicQueue import TopicQueue
 from util import convert_to_int, random_messages
 from database import (
-    get_user_mem,
-    dump_user_mem,
     get_board_message_id,
     add_starred_message,
     get_user_moner,
@@ -57,6 +55,7 @@ class UserCog(commands.Cog):
         *,
         starboard_channel_id: Optional[int] = None,
         counting_channel_id: Optional[int] = None,
+        chat_history_limit: int = DEFAULT_HISTORY_LIMIT,
     ) -> None:
         self.bot = bot
         self.topic_queue = topic_queue
@@ -65,6 +64,7 @@ class UserCog(commands.Cog):
         self.star_threshold = 3
         self._starboard_id = starboard_channel_id
         self._counting_channel_id = counting_channel_id
+        self.chat_history_limit = chat_history_limit
 
         self.counting_current_number = 1
         self.counting_last_author: Optional[Union[User, Member]] = None
@@ -294,15 +294,13 @@ class UserCog(commands.Cog):
 
         if self.bot.user.mentioned_in(message):  # known type checking error
             async with message.channel.typing():
-                mem = get_user_mem(
-                    message.channel.id
-                )  # Use channel ids to gather messages
-                chain = create_aniketh_ai(mem)
+                context = await build_context(
+                    self.bot, message, self.chat_history_limit
+                )
                 try:
-                    msg = chain.predict(user_message=message.clean_content)
+                    msg = await to_thread(create_aniketh_ai().predict, context)
                 except RateLimitError:
                     msg = randChoice(NO_TOKENS)
-                dump_user_mem(message.channel.id, mem)
             await message.channel.send(msg)
 
         for reply_message in random_messages(RANDOM_REPLYS, message.content):

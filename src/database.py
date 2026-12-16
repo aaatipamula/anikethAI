@@ -1,9 +1,6 @@
-import json
 import os
 from datetime import datetime, timedelta, UTC
 from os.path import join, dirname
-from langchain.memory import ConversationBufferWindowMemory, ChatMessageHistory
-from langchain.schema import messages_from_dict, messages_to_dict
 from sqlalchemy import (
     BigInteger,
     Text,
@@ -22,8 +19,6 @@ from discord.ext.commands import CommandError
 _default_db = "sqlite:///" + join(dirname(__file__), "data", "bot.db")
 engine = create_engine(os.getenv("DATABASE_URL", _default_db))
 
-# Make this an env variable eventually
-MEM_LEN = 12
 DEFAULT_MONERS = 500
 
 
@@ -34,7 +29,9 @@ class User(BaseModel):
     __tablename__ = "Users"
 
     id: Mapped[int] = mapped_column(BigInteger(), primary_key=True)
-    memory: Mapped[str] = mapped_column(Text(), default="{}")
+    # Unused: chat context now comes from channel history. Kept so existing
+    # databases (where the column is NOT NULL) still accept new rows.
+    memory: Mapped[str] = mapped_column(Text(), default="[]")
     moner: Mapped[int] = mapped_column(Integer(), default=DEFAULT_MONERS)
     last_reload: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(tz=UTC)
@@ -112,39 +109,6 @@ def create_user(session: Session, _id: int) -> None:
     new_user = User(id=_id)
     session.add(new_user)
     session.commit()
-
-
-#############
-#  AI Chat  #
-#############
-
-
-def get_user_mem(_id: int) -> ConversationBufferWindowMemory:
-    stmt = select(User.memory).where(User.id == _id)
-    history = None
-    with Session(engine) as session:
-        result = session.execute(stmt).first()
-        if result:
-            memory_dict = json.loads(result[0])
-            messages = messages_from_dict(memory_dict)
-            history = ChatMessageHistory(messages=messages)
-        else:
-            create_user(session, _id)
-
-    history = history if history else ChatMessageHistory()
-
-    return ConversationBufferWindowMemory(
-        chat_memory=history, return_messages=True, memory_key="history", k=MEM_LEN
-    )
-
-
-def dump_user_mem(_id: int, memory: ConversationBufferWindowMemory) -> None:
-    memory_dict = messages_to_dict(memory.buffer)
-    memory_str = json.dumps(memory_dict)
-    stmt = update(User).where(User.id == _id).values(memory=memory_str)
-    with Session(engine) as session:
-        session.execute(stmt)
-        session.commit()
 
 
 #############

@@ -11,7 +11,9 @@ import tempfile
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
+from anthropic import RateLimitError
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -21,7 +23,7 @@ os.chdir(ROOT)
 _SESSION_DB_DIR = tempfile.mkdtemp(prefix="anikethai-tests-")
 os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(_SESSION_DB_DIR, "session.db")
 os.environ.setdefault("COMMAND_PREFIX", "!")
-os.environ.setdefault("OPENAI_API_KEY", "sk-test-not-a-real-key")
+os.environ.setdefault("ANTHROPIC_API_KEY", "sk-ant-test-not-a-real-key")
 os.environ.setdefault("TIMEZONE", "UTC")
 
 from discord import HTTPException, NotFound, TextChannel  # noqa: E402
@@ -58,3 +60,8 @@ def http_error(cls=HTTPException, status: int = 500):
 
 def not_found():
     return http_error(NotFound, 404)
+
+
+def rate_limit_error(msg: str) -> RateLimitError:
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    return RateLimitError(msg, response=httpx.Response(429, request=request), body=None)

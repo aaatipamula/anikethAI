@@ -9,10 +9,9 @@ from typing import List, Optional
 import feedparser
 from discord import Embed, Game, HTTPException, TextChannel
 from discord.ext import commands, tasks
-from langchain.memory import ConversationBufferWindowMemory
-from openai.error import RateLimitError
 
-from chain import create_aniketh_ai
+from chat_context import MAX_HISTORY_LIMIT
+from chain import RateLimitError, create_aniketh_ai
 from database import add_sent_post, get_sent_post, update_sent_post_hash
 from ext.embeds import (
     admin_dashboard,
@@ -227,11 +226,11 @@ class AdminCog(commands.Cog):
 
     @tasks.loop(hours=UPDATE_WAIT)
     async def set_status(self):
-        chain = create_aniketh_ai(ConversationBufferWindowMemory(return_messages=True))
         topic = self.topic_queue.pick_topic()
+        prompt = f"Write a short (5-6 word) sentence on {topic}"
         try:
-            message = chain.predict(
-                user_message=f"Write a short (5-6 word) sentence on {topic}"
+            message = await asyncio.to_thread(
+                create_aniketh_ai().predict, [{"role": "user", "content": prompt}]
             )
         except RateLimitError:
             message = "I require sustenance 😐"
@@ -360,6 +359,20 @@ class AdminCog(commands.Cog):
             return
         user_cog._starboard_id = channel.id  # type: ignore
         await ctx.send(embed=info_msg(f"Set starboard to {channel}"))
+
+    @admin.command()
+    async def chathistory(self, ctx: commands.Context, limit: int):
+        user_cog = self.bot.get_cog("UserCog")
+        if user_cog is None:
+            await ctx.send(embed=cmd_error("UserCog is not loaded."))
+            return
+        if not 0 <= limit <= MAX_HISTORY_LIMIT:
+            await ctx.send(
+                embed=cmd_error(f"Limit must be between 0 and {MAX_HISTORY_LIMIT}.")
+            )
+            return
+        user_cog.chat_history_limit = limit  # type: ignore
+        await ctx.send(embed=info_msg(f"Chat now reads the last {limit} messages"))
 
     @admin.command()
     async def minstars(self, ctx: commands.Context, minstars: int):

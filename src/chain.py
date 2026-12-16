@@ -1,14 +1,9 @@
-from typing import Optional
+import anthropic
 
-from langchain.chains import LLMChain
-from langchain.chat_models import ChatOpenAI
-from langchain.memory import ConversationBufferWindowMemory
-from langchain.prompts import (
-    ChatPromptTemplate,
-    HumanMessagePromptTemplate,
-    MessagesPlaceholder,
-)
-from langchain.schema import SystemMessage
+from anthropic_chat import AnthropicChat
+
+# Catch this around predict() to fall back when out of tokens
+RateLimitError = anthropic.RateLimitError
 
 # NOTE: Modify to change behavior of AI
 system_msg = """
@@ -47,30 +42,14 @@ You have use of the following discord emoji:
 <:Blobneutral:792166556133752893>
 <:KEKchair:790668482471133195>
 
+You are chatting in a Discord channel. Messages from users are prefixed with their display name, e.g. "alice: hi". Reply with only your message, without a name prefix.
+Messages someone replied to or linked are shown under "(Messages referenced below)".
+
 IMPORTANT: You are also very opinionated, DO NOT avoid questions.
 IMPORTANT: When using an emoji use the ENTIRE string of text displayed on each line as shown above. E.g. to use :turtwig: use <:turtwig:783192828590293062>.
 """
 
-prompt = ChatPromptTemplate.from_messages(
-    [
-        SystemMessage(content=system_msg),
-        MessagesPlaceholder(variable_name="history"),
-        HumanMessagePromptTemplate.from_template("{user_message}"),
-    ]
-)
 
-
-def create_aniketh_ai(
-    memory: ConversationBufferWindowMemory,
-    temperature: Optional[float] = 0.7,
-    verbose: Optional[bool] = None,
-) -> LLMChain:
-    """Create a chain to craft a response similar to me"""
-
-    verbose = verbose if verbose else False
-    llm = ChatOpenAI(
-        temperature=temperature, model="gpt-4o-mini", max_retries=1
-    )  # Known missing param
-    chain = LLMChain(llm=llm, verbose=verbose, prompt=prompt, memory=memory)
-
-    return chain
+def create_aniketh_ai() -> AnthropicChat:
+    """Create a chat client to craft a response similar to me"""
+    return AnthropicChat(system=system_msg)

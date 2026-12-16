@@ -6,9 +6,12 @@ This was mostly a weekend project that I made for fun. I usually come back to di
 ```shell
 # required
 TOKEN="discord_token"
-OPENAI_API_KEY="openai_key"
+ANTHROPIC_API_KEY="anthropic_key"
 COMMAND_PREFIX="!"
 DUMP_CHANNEL="channel_id"
 ABOUT_ME="Some about me..."
 TIMEZONE="pytz_timezone"
+
+# optional
+CHAT_HISTORY_LIMIT="25"  # recent channel messages the AI reads as context (0-100)
 ```

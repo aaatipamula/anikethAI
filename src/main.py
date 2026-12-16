@@ -1,4 +1,5 @@
 import logging
+import os
 import sys
 from os.path import dirname, join
 
@@ -7,6 +8,7 @@ from discord.ext import commands
 from dotenv import load_dotenv
 
 from admin import AdminCog
+from chat_context import DEFAULT_HISTORY_LIMIT, MAX_HISTORY_LIMIT
 from database import migrate_db
 from ext.embeds import (
     bot_error,
@@ -26,6 +28,11 @@ TIMEZONE = get_env("TIMEZONE")
 DUMP_CHANNEL = int(get_env("DUMP_CHANNEL"))
 COUNTING_CHANNEL = int(get_env("COUNTING_CHANNEL"))
 RSS_CHANNEL = int(get_env("RSS_CHANNEL"))
+# How many recent channel messages the AI reads as context (0-100)
+CHAT_HISTORY_LIMIT = max(
+    0,
+    min(int(os.getenv("CHAT_HISTORY_LIMIT", DEFAULT_HISTORY_LIMIT)), MAX_HISTORY_LIMIT),
+)
 RSS_FILE = join(dirname(__file__), "data", "rss.txt")
 
 # Declaring gateway intents, discord.py >= 2.0 feature
@@ -69,6 +76,7 @@ user_cog = UserCog(
     ABOUT_ME,
     TIMEZONE,
     counting_channel_id=COUNTING_CHANNEL,
+    chat_history_limit=CHAT_HISTORY_LIMIT,
 )
 
 # Create the user db
