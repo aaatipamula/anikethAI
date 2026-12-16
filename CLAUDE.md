@@ -16,6 +16,7 @@ COMMAND_PREFIX=  # e.g. "!"
 DUMP_CHANNEL=    # Discord channel ID for error logging
 ABOUT_ME=        # Bot description shown in help
 TIMEZONE=        # pytz timezone string, e.g. "America/Chicago"
+CHAT_HISTORY_LIMIT=  # optional, recent channel messages read as AI context (default 25, max 100)
 ```
 
 ## Running
@@ -46,15 +47,16 @@ All source lives in `src/`. The entry point is `main.py`, which:
 4. Starts two background `tasks.loop` tasks: `set_status` and `update_rss_channel`
 
 **Key modules:**
-- `anthropic_chat.py` — `ChatMemory` (Messages API history capped to the last `k` exchanges) and `AnthropicChat`, a thin Anthropic Messages API client whose `predict(user_message)` sends the history and records the exchange on success.
-- `chain.py` — the system prompt. Call `create_aniketh_ai(memory)` to get an `AnthropicChat`; call `.predict(user_message=...)` to generate responses, catching `chain.RateLimitError`.
-- `database.py` — SQLite via SQLAlchemy. Tables: `Users` (per-channel conversation memory as JSON Messages API params — old LangChain-format rows are converted on load — plus bank balance), `StarredMessages` (original message ID → starboard message ID), and `SentPosts` (RSS post ID → sent message/channel and a content hash). `migrate_db()` creates tables and adds new columns. Call `get_user_mem(channel_id)` / `dump_user_mem(channel_id, mem)` around every AI response.
+- `anthropic_chat.py` — `AnthropicChat`, a thin Anthropic Messages API client (Claude Haiku 5.5). `predict(messages)` returns the text reply.
+- `chain.py` — the system prompt. `create_aniketh_ai()` returns an `AnthropicChat`; catch `chain.RateLimitError` around `predict`.
+- `chat_context.py` — `build_context(bot, message, limit)` turns the channel's last `limit` messages (bot's own as assistant turns, others as `name: text` user turns) plus messages the new message replies to or links (same server, channels the author can read) into Messages API turns.
+- `database.py` — SQLite via SQLAlchemy. Tables: `Users` (bank balance; the `memory` column is unused legacy), `StarredMessages` (original message ID → starboard message ID), and `SentPosts` (RSS post ID → sent message/channel and a content hash). `migrate_db()` creates tables and adds new columns.
 - `topicQueue.py` — in-memory queue of topics (max 30, max 50 chars each). `pick_topic()` removes and returns a random topic, falling back to a default string if empty.
 - `ext.py` — all Discord embed builders plus the `help_command` function. Help content is driven by `src/data/commands.json`.
 - `consts.py` — `NO_TOKENS` (rate-limit fallback messages) and `RANDOM_REPLYS` (probabilistic keyword triggers).
 
 **Cog responsibilities:**
-- `AdminCog` — owner-only commands under the `admin` group. Manages RSS feeds (stored in `src/data/rss.txt`) — checked hourly; unseen posts are sent, posts whose embed content changed are edited in place, and sent posts are never deleted — controls background loops, sets starboard config on `UserCog`, and handles bot lock/unlock.
+- `AdminCog` — owner-only commands under the `admin` group. Manages RSS feeds (stored in `src/data/rss.txt`) — checked hourly; unseen posts are sent, posts whose embed content changed are edited in place, and sent posts are never deleted — controls background loops, sets starboard and chat history limit (`admin chathistory <n>`) on `UserCog`, and handles bot lock/unlock.
 - `UserCog` — user-facing commands (`request`, `rm`, `topics`, `help`) plus `on_message` (AI reply when mentioned) and `on_reaction_add`/`on_reaction_remove` (starboard logic).
 
 **Data files** (all under `src/data/`):

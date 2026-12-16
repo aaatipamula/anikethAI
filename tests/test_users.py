@@ -161,20 +161,22 @@ class TestAiReply:
     def chain(self, monkeypatch):
         chain = MagicMock()
         chain.predict.return_value = "poggers"
-        monkeypatch.setattr(users, "create_aniketh_ai", lambda mem: chain)
-        monkeypatch.setattr(users, "get_user_mem", MagicMock(return_value="mem"))
-        monkeypatch.setattr(users, "dump_user_mem", MagicMock())
+        monkeypatch.setattr(users, "create_aniketh_ai", lambda: chain)
+        monkeypatch.setattr(users, "build_context", AsyncMock(return_value=["context"]))
         return chain
 
     async def test_replies_when_mentioned(self, cog, bot, channels, chain):
         bot.user.mentioned_in.return_value = True
+        cog.chat_history_limit = 7
         msg = make_message(channels[OTHER_ID], "@bot hi")
         await cog.on_message(msg)
 
-        chain.predict.assert_called_once_with(user_message="@bot hi")
-        users.get_user_mem.assert_called_once_with(OTHER_ID)
-        users.dump_user_mem.assert_called_once_with(OTHER_ID, "mem")
+        users.build_context.assert_awaited_once_with(bot, msg, 7)
+        chain.predict.assert_called_once_with(["context"])
         channels[OTHER_ID].send.assert_awaited_once_with("poggers")
+
+    def test_default_history_limit(self, cog):
+        assert cog.chat_history_limit == 25
 
     async def test_rate_limit_fallback(self, cog, bot, channels, chain):
         bot.user.mentioned_in.return_value = True

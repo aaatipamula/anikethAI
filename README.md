@@ -11,4 +11,7 @@ COMMAND_PREFIX="!"
 DUMP_CHANNEL="channel_id"
 ABOUT_ME="Some about me..."
 TIMEZONE="pytz_timezone"
+
+# optional
+CHAT_HISTORY_LIMIT="25"  # recent channel messages the AI reads as context (0-100)
 ```

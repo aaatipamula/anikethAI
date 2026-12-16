@@ -188,6 +188,22 @@
     "usage": ["admin unlock"]
   },
 
+  "admin-chathistory": {
+    "hidden": true,
+    "cmd_desc": "Change how many recent channel messages the AI reads as context.",
+    "params": [
+      {
+        "name": "limit",
+        "optional": false,
+        "default": "25",
+        "data_type": "int",
+        "description": "Number of recent messages to read",
+        "notes": "Must be between 0 and 100, defaults to CHAT_HISTORY_LIMIT or 25."
+      }
+    ],
+    "usage": ["admin chathistory 25"]
+  },
+
   "admin-minstars": {
     "hidden": true,
     "cmd_desc": "Change the minimum number of stars for a starboard message.",

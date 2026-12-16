@@ -551,19 +551,21 @@ class TestSetStatus:
     async def test_uses_chain_output(self, cog, bot, monkeypatch):
         chain = MagicMock()
         chain.predict.return_value = "vibing rn"
-        monkeypatch.setattr(admin, "create_aniketh_ai", lambda mem: chain)
+        monkeypatch.setattr(admin, "create_aniketh_ai", lambda: chain)
         cog.topic_queue.add_topic("cats")
 
         await cog.set_status.coro(cog)
 
-        assert "cats" in chain.predict.call_args.kwargs["user_message"]
+        (messages,) = chain.predict.call_args.args
+        assert messages[0]["role"] == "user"
+        assert "cats" in messages[0]["content"]
         assert bot.change_presence.await_args.kwargs["activity"].name == "vibing rn"
         assert cog.topic_queue.length == 0
 
     async def test_rate_limit_fallback(self, cog, bot, monkeypatch):
         chain = MagicMock()
         chain.predict.side_effect = rate_limit_error("slow down")
-        monkeypatch.setattr(admin, "create_aniketh_ai", lambda mem: chain)
+        monkeypatch.setattr(admin, "create_aniketh_ai", lambda: chain)
 
         await cog.set_status.coro(cog)
 
@@ -584,6 +586,21 @@ async def test_admin_starboard_configures_user_cog(cog, bot):
     assert user_cog._starboard_id == 321
     assert user_cog.star_threshold == 5
     assert not hasattr(cog, "starboard_id")
+
+
+async def test_admin_chathistory_sets_limit(cog, bot):
+    from users import UserCog
+
+    user_cog = UserCog(bot, cog.topic_queue, "about", "UTC")
+    bot.get_cog.side_effect = lambda name: user_cog if name == "UserCog" else None
+
+    await cog.chathistory.callback(cog, ctx(), 40)
+    assert user_cog.chat_history_limit == 40
+
+    c = ctx()
+    await cog.chathistory.callback(cog, c, 101)
+    assert user_cog.chat_history_limit == 40
+    assert "between 0 and 100" in c.send.await_args.kwargs["embed"].description
 
 
 async def test_admin_starboard_without_user_cog(cog, bot):
