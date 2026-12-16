@@ -6,9 +6,8 @@ from typing import Optional, Tuple, Union
 
 from discord import Message, Reaction, TextChannel, User, Member
 from discord.ext import commands
-from openai.error import RateLimitError
 
-from chain import create_aniketh_ai
+from chain import RATE_LIMIT_ERRORS, create_aniketh_ai
 from consts import NO_TOKENS, RANDOM_REPLYS
 from gambling import (
     deal_cards,
@@ -300,7 +299,7 @@ class UserCog(commands.Cog):
                 chain = create_aniketh_ai(mem)
                 try:
                     msg = chain.predict(user_message=message.clean_content)
-                except RateLimitError:
+                except RATE_LIMIT_ERRORS:
                     msg = randChoice(NO_TOKENS)
                 dump_user_mem(message.channel.id, mem)
             await message.channel.send(msg)

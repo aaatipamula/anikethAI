@@ -6,7 +6,9 @@ This was mostly a weekend project that I made for fun. I usually come back to di
 ```shell
 # required
 TOKEN="discord_token"
-OPENAI_API_KEY="openai_key"
+OPENAI_API_KEY="openai_key"        # if CHAT_PROVIDER=openai
+ANTHROPIC_API_KEY="anthropic_key"  # if CHAT_PROVIDER=anthropic
+CHAT_PROVIDER="openai"             # "openai" (default) or "anthropic"
 COMMAND_PREFIX="!"
 DUMP_CHANNEL="channel_id"
 ABOUT_ME="Some about me..."

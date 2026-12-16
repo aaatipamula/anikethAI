@@ -10,9 +10,8 @@ import feedparser
 from discord import Embed, Game, HTTPException, TextChannel
 from discord.ext import commands, tasks
 from langchain.memory import ConversationBufferWindowMemory
-from openai.error import RateLimitError
 
-from chain import create_aniketh_ai
+from chain import RATE_LIMIT_ERRORS, create_aniketh_ai
 from database import add_sent_post, get_sent_post, update_sent_post_hash
 from ext.embeds import (
     admin_dashboard,
@@ -233,7 +232,7 @@ class AdminCog(commands.Cog):
             message = chain.predict(
                 user_message=f"Write a short (5-6 word) sentence on {topic}"
             )
-        except RateLimitError:
+        except RATE_LIMIT_ERRORS:
             message = "I require sustenance 😐"
         game = Game(message)
         await self.bot.change_presence(activity=game)
