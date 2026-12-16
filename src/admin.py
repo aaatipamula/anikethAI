@@ -227,7 +227,7 @@ class AdminCog(commands.Cog):
     @tasks.loop(hours=UPDATE_WAIT)
     async def set_status(self):
         topic = self.topic_queue.pick_topic()
-        prompt = f"Write a short (5-6 word) sentence on {topic}"
+        prompt = f"Write a short (5-6 word) sentence on {topic}. Plain text, no custom emoji."
         try:
             message = await asyncio.to_thread(
                 create_aniketh_ai().predict, [{"role": "user", "content": prompt}]

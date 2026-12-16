@@ -47,8 +47,9 @@ All source lives in `src/`. The entry point is `main.py`, which:
 4. Starts two background `tasks.loop` tasks: `set_status` and `update_rss_channel`
 
 **Key modules:**
-- `anthropic_chat.py` — `AnthropicChat`, a thin Anthropic Messages API client (Claude Haiku 5.5). `predict(messages)` returns the text reply.
-- `chain.py` — the system prompt. `create_aniketh_ai()` returns an `AnthropicChat`; catch `chain.RateLimitError` around `predict`.
+- `anthropic_chat.py` — `AnthropicChat`, a thin Anthropic Messages API client (Claude Haiku 5.5). `predict(messages, tools=None)` returns the text reply, running any `ChatTool` calls Claude makes (at most `max_tool_rounds`; the last request disallows tools).
+- `emojis.py` — `EmojiCatalog` indexes the custom emoji the bot can use (`bot.emojis`, current server preferred on name clashes). Its `search_emojis` tool lets Claude look emoji up by name instead of listing them all in the prompt; Claude writes `:name:` and `expand()` turns that into `<:name:id>` before sending.
+- `chain.py` — the system prompt (tone, slang, emoji guidance). `create_aniketh_ai()` returns an `AnthropicChat`; catch `chain.RateLimitError` around `predict`.
 - `chat_context.py` — `build_context(bot, message, limit)` turns the channel's last `limit` messages (bot's own as assistant turns, others as `name: text` user turns) plus messages the new message replies to or links (same server, channels the author can read) into Messages API turns.
 - `database.py` — SQLite via SQLAlchemy. Tables: `Users` (bank balance; the `memory` column is unused legacy), `StarredMessages` (original message ID → starboard message ID), and `SentPosts` (RSS post ID → sent message/channel and a content hash). `migrate_db()` creates tables and adds new columns.
 - `topicQueue.py` — in-memory queue of topics (max 30, max 50 chars each). `pick_topic()` removes and returns a random topic, falling back to a default string if empty.
