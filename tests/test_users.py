@@ -3,10 +3,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from discord.ext import commands
-from openai.error import RateLimitError
 
 import users
-from conftest import make_text_channel, not_found
+from conftest import make_text_channel, not_found, rate_limit_error
 from consts import NO_TOKENS
 from gambling import Card, Rank, Suit
 from topicQueue import TopicQueue
@@ -179,7 +178,7 @@ class TestAiReply:
 
     async def test_rate_limit_fallback(self, cog, bot, channels, chain):
         bot.user.mentioned_in.return_value = True
-        chain.predict.side_effect = RateLimitError("no tokens")
+        chain.predict.side_effect = rate_limit_error("no tokens")
         await cog.on_message(make_message(channels[OTHER_ID], "hi"))
         (reply,) = channels[OTHER_ID].send.await_args.args
         assert reply in NO_TOKENS

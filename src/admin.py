@@ -9,9 +9,9 @@ from typing import List, Optional
 import feedparser
 from discord import Embed, Game, HTTPException, TextChannel
 from discord.ext import commands, tasks
-from langchain.memory import ConversationBufferWindowMemory
 
-from chain import RATE_LIMIT_ERRORS, create_aniketh_ai
+from anthropic_chat import ChatMemory
+from chain import RateLimitError, create_aniketh_ai
 from database import add_sent_post, get_sent_post, update_sent_post_hash
 from ext.embeds import (
     admin_dashboard,
@@ -226,13 +226,13 @@ class AdminCog(commands.Cog):
 
     @tasks.loop(hours=UPDATE_WAIT)
     async def set_status(self):
-        chain = create_aniketh_ai(ConversationBufferWindowMemory(return_messages=True))
+        chain = create_aniketh_ai(ChatMemory())
         topic = self.topic_queue.pick_topic()
         try:
             message = chain.predict(
                 user_message=f"Write a short (5-6 word) sentence on {topic}"
             )
-        except RATE_LIMIT_ERRORS:
+        except RateLimitError:
             message = "I require sustenance 😐"
         game = Game(message)
         await self.bot.change_presence(activity=game)

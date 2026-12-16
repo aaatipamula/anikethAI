@@ -6,11 +6,10 @@ from unittest.mock import AsyncMock, MagicMock
 import feedparser
 import pytest
 from discord import Embed
-from openai.error import RateLimitError
 
 import admin
 from admin import AdminCog, RSS_BATCH_SIZE, _embed_hash, _entry_datetime
-from conftest import http_error, make_text_channel, not_found
+from conftest import http_error, make_text_channel, not_found, rate_limit_error
 from topicQueue import TopicQueue
 
 LOG_CHANNEL_ID = 100
@@ -563,7 +562,7 @@ class TestSetStatus:
 
     async def test_rate_limit_fallback(self, cog, bot, monkeypatch):
         chain = MagicMock()
-        chain.predict.side_effect = RateLimitError("slow down")
+        chain.predict.side_effect = rate_limit_error("slow down")
         monkeypatch.setattr(admin, "create_aniketh_ai", lambda mem: chain)
 
         await cog.set_status.coro(cog)

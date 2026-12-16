@@ -1,81 +1,68 @@
-"""LangChain chat model backed by the Anthropic Messages API.
+"""Minimal chat client for the Anthropic Messages API with windowed memory."""
 
-langchain==0.0.202 only ships a ChatAnthropic for the legacy Text Completions
-API, which current Claude models don't support, so this wraps the official
-``anthropic`` SDK instead.
-"""
-
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 
 import anthropic
-from langchain.callbacks.manager import CallbackManagerForLLMRun
-from langchain.chat_models.base import BaseChatModel
-from langchain.schema import (
-    AIMessage,
-    BaseMessage,
-    ChatGeneration,
-    ChatResult,
-    HumanMessage,
-    SystemMessage,
-)
+from anthropic.types import MessageParam
 
-DEFAULT_ANTHROPIC_MODEL = "claude-haiku-5-5"
+DEFAULT_MODEL = "claude-haiku-5-5"
+DEFAULT_WINDOW = 12  # Number of user/assistant exchanges to remember
 
 
-class ChatAnthropicMessages(BaseChatModel):
-    model: str = DEFAULT_ANTHROPIC_MODEL
-    max_tokens: int = 1024
-    effort: str = "low"
-    max_retries: int = 1
+class ChatMemory:
+    """Conversation history as Messages API params, capped to the last ``k`` exchanges."""
 
-    @property
-    def _llm_type(self) -> str:
-        return "anthropic-messages"
+    def __init__(
+        self, messages: Optional[List[MessageParam]] = None, k: int = DEFAULT_WINDOW
+    ):
+        self.k = k
+        self.messages: List[MessageParam] = list(messages or [])
+        self._trim()
 
-    @property
-    def _identifying_params(self) -> Dict[str, Any]:
-        return {"model": self.model, "max_tokens": self.max_tokens}
+    def add_exchange(self, user_message: str, ai_message: str) -> None:
+        self.messages.append({"role": "user", "content": user_message})
+        self.messages.append({"role": "assistant", "content": ai_message})
+        self._trim()
 
-    @staticmethod
-    def _convert_messages(
-        messages: List[BaseMessage],
-    ) -> tuple[str, List[Dict[str, str]]]:
-        system_parts: List[str] = []
-        converted: List[Dict[str, str]] = []
-        for message in messages:
-            if isinstance(message, SystemMessage):
-                system_parts.append(message.content)
-            elif isinstance(message, AIMessage):
-                converted.append({"role": "assistant", "content": message.content})
-            elif isinstance(message, HumanMessage):
-                converted.append({"role": "user", "content": message.content})
-            else:
-                raise ValueError(f"Unsupported message type: {type(message)}")
-        return "\n\n".join(system_parts), converted
+    def _trim(self) -> None:
+        self.messages = self.messages[-2 * self.k :] if self.k > 0 else []
+        # The Messages API requires the conversation to start with a user turn
+        while self.messages and self.messages[0]["role"] != "user":
+            self.messages.pop(0)
 
-    def _generate(
+
+class AnthropicChat:
+    def __init__(
         self,
-        messages: List[BaseMessage],
-        stop: Optional[List[str]] = None,
-        run_manager: Optional[CallbackManagerForLLMRun] = None,
-        **kwargs: Any,
-    ) -> ChatResult:
-        system, converted = self._convert_messages(messages)
-        client = anthropic.Anthropic(max_retries=self.max_retries)
-        params: Dict[str, Any] = {
-            "model": self.model,
-            "max_tokens": self.max_tokens,
-            "messages": converted,
-            "output_config": {"effort": self.effort},
-        }
-        if system:
-            params["system"] = system
-        if stop:
-            params["stop_sequences"] = stop
+        system: str,
+        memory: ChatMemory,
+        model: str = DEFAULT_MODEL,
+        max_tokens: int = 1024,
+        effort: str = "low",
+        max_retries: int = 1,
+    ):
+        self.system = system
+        self.memory = memory
+        self.model = model
+        self.max_tokens = max_tokens
+        self.effort = effort
+        self.client = anthropic.Anthropic(max_retries=max_retries)
 
-        response = client.messages.create(**params)
+    def predict(self, user_message: str) -> str:
+        """Send ``user_message`` with the remembered history and return the reply.
+
+        Memory is only updated when the request succeeds.
+        """
+        response = self.client.messages.create(
+            model=self.model,
+            max_tokens=self.max_tokens,
+            system=self.system,
+            messages=[
+                *self.memory.messages,
+                {"role": "user", "content": user_message},
+            ],
+            output_config={"effort": self.effort},
+        )
         text = "".join(block.text for block in response.content if block.type == "text")
-        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=text))])
-
-    async def _agenerate(self, *args: Any, **kwargs: Any) -> ChatResult:
-        raise NotImplementedError("Async generation is not supported")
+        self.memory.add_exchange(user_message, text)
+        return text

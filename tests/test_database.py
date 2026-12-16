@@ -1,13 +1,13 @@
+import json
 from datetime import datetime, timedelta, timezone
 
 import pytest
 from discord.ext.commands import CommandError
-from langchain.memory import ConversationBufferWindowMemory
-from langchain.schema import AIMessage, HumanMessage
 from sqlalchemy import create_engine, inspect, select, text, update
 from sqlalchemy.orm import Session
 
 import database
+from anthropic_chat import ChatMemory
 
 
 def _set_last_reload(user_id: int, when: datetime) -> None:
@@ -52,43 +52,69 @@ class TestStarboard:
 class TestUserMemory:
     def test_new_user_gets_empty_memory_and_is_created(self, db):
         mem = db.get_user_mem(42)
-        assert isinstance(mem, ConversationBufferWindowMemory)
-        assert mem.buffer == []
+        assert isinstance(mem, ChatMemory)
+        assert mem.messages == []
         assert mem.k == database.MEM_LEN
         assert _user_exists(42)
 
     def test_round_trip(self, db):
         mem = db.get_user_mem(42)
-        mem.chat_memory.add_user_message("hello")
-        mem.chat_memory.add_ai_message("balls")
+        mem.add_exchange("hello", "balls")
         db.dump_user_mem(42, mem)
 
-        loaded = db.get_user_mem(42)
-        assert loaded.buffer == [
-            HumanMessage(content="hello"),
-            AIMessage(content="balls"),
+        assert db.get_user_mem(42).messages == [
+            {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": "balls"},
         ]
 
     def test_memory_is_per_id(self, db):
         a = db.get_user_mem(1)
-        a.chat_memory.add_user_message("in channel one")
+        a.add_exchange("in channel one", "ok")
         db.dump_user_mem(1, a)
-        assert db.get_user_mem(2).buffer == []
+        assert db.get_user_mem(2).messages == []
 
-    def test_window_limits_loaded_context(self, db):
+    def test_window_limits_context(self, db):
         mem = db.get_user_mem(7)
         for i in range(database.MEM_LEN + 5):
-            mem.chat_memory.add_user_message(f"q{i}")
-            mem.chat_memory.add_ai_message(f"a{i}")
+            mem.add_exchange(f"q{i}", f"a{i}")
         db.dump_user_mem(7, mem)
 
-        history = db.get_user_mem(7).load_memory_variables({})["history"]
+        history = db.get_user_mem(7).messages
         assert len(history) == database.MEM_LEN * 2
-        assert history[-1].content == f"a{database.MEM_LEN + 4}"
+        assert history[0] == {"role": "user", "content": "q5"}
+        assert history[-1]["content"] == f"a{database.MEM_LEN + 4}"
+
+    def test_loads_legacy_langchain_format(self, db):
+        db.get_user_mem(9)
+        legacy = [
+            {"type": "human", "data": {"content": "hi", "additional_kwargs": {}}},
+            {"type": "ai", "data": {"content": "poggers", "additional_kwargs": {}}},
+        ]
+        with Session(database.engine) as session:
+            session.execute(
+                update(database.User)
+                .where(database.User.id == 9)
+                .values(memory=json.dumps(legacy))
+            )
+            session.commit()
+
+        assert db.get_user_mem(9).messages == [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "poggers"},
+        ]
+
+    def test_legacy_empty_dict_default(self, db):
+        db.get_user_mem(10)
+        with Session(database.engine) as session:
+            session.execute(
+                update(database.User).where(database.User.id == 10).values(memory="{}")
+            )
+            session.commit()
+        assert db.get_user_mem(10).messages == []
 
     def test_dump_for_unknown_user_is_noop(self, db):
-        mem = ConversationBufferWindowMemory(return_messages=True)
-        mem.chat_memory.add_user_message("x")
+        mem = ChatMemory()
+        mem.add_exchange("x", "y")
         db.dump_user_mem(555, mem)
         assert not _user_exists(555)
 
