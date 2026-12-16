@@ -2,6 +2,7 @@ import datetime as dt
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from discord import Message
 from discord.ext import commands
 
 import users
@@ -30,6 +31,9 @@ def bot(channels):
     bot = MagicMock()
     bot.get_channel.side_effect = lambda cid: channels.get(cid)
     bot.user.mentioned_in.return_value = False
+    bot.user.name = "AnikethAI"
+    bot.user.id = 999
+    bot.command_prefix = "!"
     bot.is_owner = AsyncMock(return_value=False)
     return bot
 
@@ -46,12 +50,28 @@ def cog(bot):
     )
 
 
+_authors = {}
+
+
+def make_author(name):
+    """One mock per name, so the same name is the same author."""
+    if name not in _authors:
+        author = MagicMock()
+        author.bot = False
+        author.id = len(_authors) + 1
+        author.display_name = name
+        _authors[name] = author
+    return _authors[name]
+
+
 def make_message(channel, content, author="alice"):
     msg = MagicMock()
     msg.channel = channel
     msg.content = content
     msg.clean_content = content
-    msg.author = author
+    msg.author = make_author(author) if isinstance(author, str) else author
+    msg.guild = None
+    msg.reference = None
     msg.add_reaction = AsyncMock()
     msg.reply = AsyncMock()
     return msg
@@ -161,7 +181,13 @@ class TestAiReply:
     def chain(self, monkeypatch):
         chain = MagicMock()
         chain.predict.return_value = "poggers"
-        monkeypatch.setattr(users, "create_aniketh_ai", lambda: chain)
+        chain.away_calls = []
+
+        def create(away=False):
+            chain.away_calls.append(away)
+            return chain
+
+        monkeypatch.setattr(users, "create_aniketh_ai", create)
         monkeypatch.setattr(users, "build_context", AsyncMock(return_value=["context"]))
         return chain
 
@@ -211,12 +237,137 @@ class TestAiReply:
         chain.predict.assert_not_called()
         channels[OTHER_ID].send.assert_not_awaited()
 
+    async def test_ping_skips_decision(self, cog, bot, channels, chain):
+        cog.decision_model = MagicMock()
+        bot.user.mentioned_in.return_value = True
+        await cog.on_message(make_message(channels[OTHER_ID], "@bot hi"))
+        cog.decision_model.should_reply.assert_not_called()
+        channels[OTHER_ID].send.assert_awaited_once_with("poggers")
+
     async def test_random_replies(self, cog, channels, monkeypatch):
         monkeypatch.setattr(users, "RANDOM_REPLYS", [("balls", "balls mentioned", 1.0)])
         monkeypatch.setattr(users, "asyncSleep", AsyncMock())
         msg = make_message(channels[OTHER_ID], "nice balls")
         await cog.on_message(msg)
         msg.reply.assert_awaited_once_with("balls mentioned", mention_author=False)
+
+
+class TestAutoReply:
+    @pytest.fixture
+    def chain(self, monkeypatch):
+        chain = MagicMock()
+        chain.predict.return_value = "lmao"
+        chain.away_calls = []
+
+        def create(away=False):
+            chain.away_calls.append(away)
+            return chain
+
+        monkeypatch.setattr(users, "create_aniketh_ai", create)
+        monkeypatch.setattr(users, "build_context", AsyncMock(return_value=["ctx"]))
+        return chain
+
+    @pytest.fixture
+    def decide(self, cog):
+        cog.decision_model = MagicMock()
+        cog.decision_model.should_reply.return_value = True
+        return cog.decision_model.should_reply
+
+    async def test_name_mention_asks_gate(self, cog, channels, chain, decide):
+        await cog.on_message(make_message(channels[OTHER_ID], "anikethai thoughts?"))
+        (context, reason), _ = decide.call_args
+        assert context == ["ctx"]
+        assert "name was mentioned" in reason
+        channels[OTHER_ID].send.assert_awaited_once_with("lmao")
+        assert cog.conversations.get(OTHER_ID).replies == 1
+
+    async def test_gate_says_no(self, cog, channels, chain, decide):
+        decide.return_value = False
+        await cog.on_message(make_message(channels[OTHER_ID], "AnikethAI is mid"))
+        chain.predict.assert_not_called()
+        channels[OTHER_ID].send.assert_not_awaited()
+        assert cog.conversations.get(OTHER_ID) is None
+
+    async def test_extra_names(self, cog, channels, chain, decide):
+        cog.bot_names = ["ani bot"]
+        await cog.on_message(make_message(channels[OTHER_ID], "yo ani bot"))
+        decide.assert_called_once()
+
+    async def test_name_inside_word_ignored(self, cog, channels, chain, decide):
+        await cog.on_message(make_message(channels[OTHER_ID], "notanikethai"))
+        decide.assert_not_called()
+
+    async def test_unrelated_message_ignored(self, cog, channels, chain, decide):
+        await cog.on_message(make_message(channels[OTHER_ID], "anyone up"))
+        decide.assert_not_called()
+        users.build_context.assert_not_awaited()
+
+    async def test_follow_up_in_conversation(self, cog, channels, chain, decide):
+        cog.conversations.record_reply(OTHER_ID)
+        await cog.on_message(make_message(channels[OTHER_ID], "lol true"))
+        (_, reason), _ = decide.call_args
+        assert "sent 1 of at most 10" in reason
+        assert cog.conversations.get(OTHER_ID).replies == 2
+
+    async def test_conversation_cap(self, cog, bot, channels, chain, decide):
+        for _ in range(10):
+            cog.conversations.record_reply(OTHER_ID)
+        await cog.on_message(make_message(channels[OTHER_ID], "anikethai pls"))
+        decide.assert_not_called()
+        channels[OTHER_ID].send.assert_not_awaited()
+
+        # Pings still get an answer
+        bot.user.mentioned_in.return_value = True
+        await cog.on_message(make_message(channels[OTHER_ID], "@bot hi"))
+        channels[OTHER_ID].send.assert_awaited_once_with("lmao")
+
+    async def test_reply_to_bot_always_answered(
+        self, cog, bot, channels, chain, decide
+    ):
+        msg = make_message(channels[OTHER_ID], "no u")
+        msg.reference = MagicMock()
+        msg.reference.resolved = MagicMock(spec=Message)
+        msg.reference.resolved.author.id = bot.user.id
+        await cog.on_message(msg)
+        decide.assert_not_called()
+        channels[OTHER_ID].send.assert_awaited_once_with("lmao")
+
+    async def test_away_mode_home_channel(self, cog, channels, chain, decide):
+        cog.home_channel_id = OTHER_ID
+        await cog.on_message(make_message(channels[OTHER_ID], "where is he"))
+        decide.assert_not_called()  # Not away yet
+
+        cog.away = True
+        await cog.on_message(make_message(channels[OTHER_ID], "where is he"))
+        (_, reason), _ = decide.call_args
+        assert "away" in reason
+        assert chain.away_calls == [True]
+
+    async def test_away_mode_other_channels_normal(self, cog, channels, chain, decide):
+        cog.home_channel_id, cog.away = STARBOARD_ID, True
+        await cog.on_message(make_message(channels[OTHER_ID], "anikethai hi"))
+        assert chain.away_calls == [False]
+
+    async def test_bots_and_commands_ignored(self, cog, channels, chain, decide):
+        bot_author = MagicMock(bot=True)
+        await cog.on_message(make_message(channels[OTHER_ID], "anikethai", bot_author))
+        await cog.on_message(make_message(channels[OTHER_ID], "!anikethai"))
+        decide.assert_not_called()
+
+    async def test_skips_while_replying(self, cog, channels, chain, decide):
+        cog._replying[OTHER_ID] = 1
+        await cog.on_message(make_message(channels[OTHER_ID], "anikethai"))
+        decide.assert_not_called()
+
+    async def test_rate_limit_stays_quiet(self, cog, channels, chain, decide):
+        chain.predict.side_effect = rate_limit_error("no tokens")
+        await cog.on_message(make_message(channels[OTHER_ID], "anikethai"))
+        channels[OTHER_ID].send.assert_not_awaited()
+
+    async def test_counter_released(self, cog, channels, chain, decide):
+        decide.return_value = False
+        await cog.on_message(make_message(channels[OTHER_ID], "anikethai"))
+        assert cog._replying[OTHER_ID] == 0
 
 
 class TestStarboard:

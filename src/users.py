@@ -2,7 +2,8 @@ from datetime import datetime
 from pytz import timezone, utc, UnknownTimeZoneError
 from asyncio import sleep as asyncSleep, to_thread
 from random import choice as randChoice
-from typing import Optional, Tuple, Union
+from collections import Counter
+from typing import List, Optional, Sequence, Tuple, Union
 
 from discord import Message, Reaction, TextChannel, User, Member
 from discord.ext import commands
@@ -10,6 +11,7 @@ from discord.ext import commands
 from chain import RateLimitError, create_aniketh_ai
 from chat_context import DEFAULT_HISTORY_LIMIT, build_context
 from emojis import EmojiCatalog
+from reply_gate import ConversationTracker, DecisionModel, mentions_name
 from consts import NO_TOKENS, RANDOM_REPLYS
 from gambling import (
     deal_cards,
@@ -57,6 +59,8 @@ class UserCog(commands.Cog):
         starboard_channel_id: Optional[int] = None,
         counting_channel_id: Optional[int] = None,
         chat_history_limit: int = DEFAULT_HISTORY_LIMIT,
+        home_channel_id: Optional[int] = None,
+        bot_names: Sequence[str] = (),
     ) -> None:
         self.bot = bot
         self.topic_queue = topic_queue
@@ -66,6 +70,14 @@ class UserCog(commands.Cog):
         self._starboard_id = starboard_channel_id
         self._counting_channel_id = counting_channel_id
         self.chat_history_limit = chat_history_limit
+
+        # Automatic replies
+        self.home_channel_id = home_channel_id
+        self.away = False
+        self.bot_names = list(bot_names)
+        self.conversations = ConversationTracker()
+        self.decision_model: Optional[DecisionModel] = None
+        self._replying: Counter[int] = Counter()  # Replies in flight per channel
 
         self.counting_current_number = 1
         self.counting_last_author: Optional[Union[User, Member]] = None
@@ -249,6 +261,85 @@ class UserCog(commands.Cog):
         )
         await ctx.send(embed=embed)
 
+    def names(self, message: Message) -> List[str]:
+        """Names the bot answers to in this message's server."""
+        names = [self.bot.user.name, *self.bot_names]  # known type checking error
+        if message.guild is not None:
+            names.append(message.guild.me.display_name)
+        return names
+
+    def is_addressed(self, message: Message) -> bool:
+        """Pinged, or replied to: these always get an answer."""
+        if self.bot.user.mentioned_in(message):  # known type checking error
+            return True
+        ref = message.reference
+        resolved = ref.resolved if ref is not None else None
+        return isinstance(resolved, Message) and resolved.author.id == self.bot.user.id
+
+    def reply_reason(self, message: Message) -> Optional[str]:
+        """Why the bot might reply on its own, or None if it shouldn't."""
+        channel_id = message.channel.id
+        if message.author.bot or channel_id == self._counting_channel_id:
+            return None
+        prefix = self.bot.command_prefix
+        if isinstance(prefix, str) and message.content.startswith(prefix):
+            return None
+        if self.conversations.is_capped(channel_id):
+            return None
+
+        reasons = []
+        if mentions_name(message.content, self.names(message)):
+            reasons.append("The bot's name was mentioned.")
+        if self.away and channel_id == self.home_channel_id:
+            reasons.append(
+                "Aniketh is away and this is Aniketh's home channel; the bot "
+                "answers in Aniketh's place when a message calls for it."
+            )
+        convo = self.conversations.get(channel_id)
+        if convo is not None:
+            reasons.append(
+                f"The bot is in this conversation and has sent {convo.replies} "
+                f"of at most {self.conversations.max_replies} messages."
+            )
+        return " ".join(reasons) or None
+
+    async def chat(self, message: Message):
+        """Answer pings and replies; maybe answer other messages on our own."""
+        channel_id = message.channel.id
+        addressed = self.is_addressed(message)
+        reason = None if addressed else self.reply_reason(message)
+        if not addressed and (reason is None or self._replying[channel_id]):
+            return
+
+        away = self.away and channel_id == self.home_channel_id
+        self._replying[channel_id] += 1
+        try:
+            context = await build_context(self.bot, message, self.chat_history_limit)
+            if not addressed:
+                if self.decision_model is None:
+                    self.decision_model = DecisionModel()
+                if not await to_thread(
+                    self.decision_model.should_reply, context, reason
+                ):
+                    return
+
+            async with message.channel.typing():
+                guild_id = message.guild.id if message.guild else None
+                emojis = EmojiCatalog(self.bot.emojis, guild_id)
+                try:
+                    msg = await to_thread(
+                        create_aniketh_ai(away=away).predict, context, [emojis.tool()]
+                    )
+                    msg = emojis.expand(msg)
+                except RateLimitError:
+                    # Only complain about tokens when someone asked directly
+                    msg = randChoice(NO_TOKENS) if addressed else ""
+            if msg:
+                await message.channel.send(msg)
+                self.conversations.record_reply(channel_id)
+        finally:
+            self._replying[channel_id] -= 1
+
     @commands.Cog.listener()
     async def on_message(self, message: Message):
         # ignore if self
@@ -293,22 +384,7 @@ class UserCog(commands.Cog):
                 self.counting_current_number = 1
                 self.counting_last_author = None
 
-        if self.bot.user.mentioned_in(message):  # known type checking error
-            async with message.channel.typing():
-                context = await build_context(
-                    self.bot, message, self.chat_history_limit
-                )
-                guild_id = message.guild.id if message.guild else None
-                emojis = EmojiCatalog(self.bot.emojis, guild_id)
-                try:
-                    msg = await to_thread(
-                        create_aniketh_ai().predict, context, [emojis.tool()]
-                    )
-                    msg = emojis.expand(msg)
-                except RateLimitError:
-                    msg = randChoice(NO_TOKENS)
-            if msg:
-                await message.channel.send(msg)
+        await self.chat(message)
 
         for reply_message in random_messages(RANDOM_REPLYS, message.content):
             await message.reply(reply_message, mention_author=False)

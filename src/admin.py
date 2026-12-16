@@ -375,6 +375,38 @@ class AdminCog(commands.Cog):
         await ctx.send(embed=info_msg(f"Chat now reads the last {limit} messages"))
 
     @admin.command()
+    async def homechannel(self, ctx: commands.Context, channel: TextChannel):
+        user_cog = self.bot.get_cog("UserCog")
+        if user_cog is None:
+            await ctx.send(embed=cmd_error("UserCog is not loaded."))
+            return
+        user_cog.home_channel_id = channel.id  # type: ignore
+        await ctx.send(embed=info_msg(f"Set home channel to {channel}"))
+
+    @admin.command()
+    async def away(self, ctx: commands.Context, state: Optional[LowerStr] = None):
+        user_cog = self.bot.get_cog("UserCog")
+        if user_cog is None:
+            await ctx.send(embed=cmd_error("UserCog is not loaded."))
+            return
+        if state not in (None, "on", "off"):
+            await ctx.send(embed=cmd_error("Use `on`, `off`, or nothing to toggle."))
+            return
+
+        away = not user_cog.away if state is None else state == "on"  # type: ignore
+        if away and user_cog.home_channel_id is None:  # type: ignore
+            await ctx.send(
+                embed=cmd_error("Set a home channel first with `admin homechannel`.")
+            )
+            return
+        user_cog.away = away  # type: ignore
+        if away:
+            channel = self.bot.get_channel(user_cog.home_channel_id)  # type: ignore
+            await ctx.send(embed=info_msg(f"Away mode on, covering {channel}."))
+        else:
+            await ctx.send(embed=info_msg("Away mode off."))
+
+    @admin.command()
     async def minstars(self, ctx: commands.Context, minstars: int):
         user_cog = self.bot.get_cog("UserCog")
         if user_cog is None:

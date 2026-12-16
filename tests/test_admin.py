@@ -603,6 +603,33 @@ async def test_admin_chathistory_sets_limit(cog, bot):
     assert "between 0 and 100" in c.send.await_args.kwargs["embed"].description
 
 
+async def test_admin_away_mode(cog, bot):
+    from users import UserCog
+
+    user_cog = UserCog(bot, cog.topic_queue, "about", "UTC")
+    bot.get_cog.side_effect = lambda name: user_cog if name == "UserCog" else None
+
+    c = ctx()
+    await cog.away.callback(cog, c, None)
+    assert user_cog.away is False
+    assert "home channel" in c.send.await_args.kwargs["embed"].description
+
+    await cog.homechannel.callback(cog, ctx(), make_text_channel(77))
+    assert user_cog.home_channel_id == 77
+
+    await cog.away.callback(cog, ctx(), None)  # toggle
+    assert user_cog.away is True
+    await cog.away.callback(cog, ctx(), "on")
+    assert user_cog.away is True
+    await cog.away.callback(cog, ctx(), "off")
+    assert user_cog.away is False
+
+    c = ctx()
+    await cog.away.callback(cog, c, "maybe")
+    assert user_cog.away is False
+    assert "toggle" in c.send.await_args.kwargs["embed"].description
+
+
 async def test_admin_starboard_without_user_cog(cog, bot):
     bot.get_cog.side_effect = lambda name: None
     c = ctx()

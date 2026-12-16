@@ -33,6 +33,10 @@ CHAT_HISTORY_LIMIT = max(
     0,
     min(int(os.getenv("CHAT_HISTORY_LIMIT", DEFAULT_HISTORY_LIMIT)), MAX_HISTORY_LIMIT),
 )
+# Channel the bot covers in away mode (optional; settable with admin homechannel)
+HOME_CHANNEL = int(os.getenv("HOME_CHANNEL") or 0) or None
+# Extra names that count as mentioning the bot, comma-separated (optional)
+BOT_NAMES = [n.strip() for n in os.getenv("BOT_NAMES", "").split(",") if n.strip()]
 RSS_FILE = join(dirname(__file__), "data", "rss.txt")
 
 # Declaring gateway intents, discord.py >= 2.0 feature
@@ -77,6 +81,8 @@ user_cog = UserCog(
     TIMEZONE,
     counting_channel_id=COUNTING_CHANNEL,
     chat_history_limit=CHAT_HISTORY_LIMIT,
+    home_channel_id=HOME_CHANNEL,
+    bot_names=BOT_NAMES,
 )
 
 # Create the user db
