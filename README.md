@@ -14,4 +14,6 @@ TIMEZONE="pytz_timezone"
 
 # optional
 CHAT_HISTORY_LIMIT="25"  # recent channel messages the AI reads as context (0-100)
+HOME_CHANNEL=""  # optional: channel ID the bot covers in away mode
+BOT_NAMES=""  # optional: comma-separated extra names that count as mentioning the bot
 ```

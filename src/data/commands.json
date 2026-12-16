@@ -204,6 +204,38 @@
     "usage": ["admin chathistory 25"]
   },
 
+  "admin-homechannel": {
+    "hidden": true,
+    "cmd_desc": "Set the channel the bot covers in away mode.",
+    "params": [
+      {
+        "name": "channel",
+        "optional": false,
+        "default": null,
+        "data_type": "TextChannel",
+        "description": "Your home channel",
+        "notes": "Defaults to HOME_CHANNEL if set."
+      }
+    ],
+    "usage": ["admin homechannel #general"]
+  },
+
+  "admin-away": {
+    "hidden": true,
+    "cmd_desc": "Turn away mode on or off. While away, the bot may answer messages in the home channel in your place.",
+    "params": [
+      {
+        "name": "state",
+        "optional": true,
+        "default": null,
+        "data_type": "str",
+        "description": "on or off",
+        "notes": "Leave it out to toggle. Needs a home channel."
+      }
+    ],
+    "usage": ["admin away", "admin away on", "admin away off"]
+  },
+
   "admin-minstars": {
     "hidden": true,
     "cmd_desc": "Change the minimum number of stars for a starboard message.",
