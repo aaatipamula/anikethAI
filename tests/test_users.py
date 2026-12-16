@@ -172,8 +172,29 @@ class TestAiReply:
         await cog.on_message(msg)
 
         users.build_context.assert_awaited_once_with(bot, msg, 7)
-        chain.predict.assert_called_once_with(["context"])
+        (context, tools), _ = chain.predict.call_args
+        assert context == ["context"]
+        assert [t.name for t in tools] == ["search_emojis"]
         channels[OTHER_ID].send.assert_awaited_once_with("poggers")
+
+    async def test_expands_emoji_shortcodes(self, cog, bot, channels, chain):
+        emoji = MagicMock()
+        emoji.name = "cri"
+        emoji.guild_id = 1
+        emoji.is_usable.return_value = True
+        emoji.__str__.return_value = "<a:cri:123>"
+        bot.emojis = [emoji]
+        bot.user.mentioned_in.return_value = True
+        chain.predict.return_value = ":cri:"
+
+        await cog.on_message(make_message(channels[OTHER_ID], "@bot rip"))
+        channels[OTHER_ID].send.assert_awaited_once_with("<a:cri:123>")
+
+    async def test_empty_reply_not_sent(self, cog, bot, channels, chain):
+        bot.user.mentioned_in.return_value = True
+        chain.predict.return_value = ""
+        await cog.on_message(make_message(channels[OTHER_ID], "@bot hi"))
+        channels[OTHER_ID].send.assert_not_awaited()
 
     def test_default_history_limit(self, cog):
         assert cog.chat_history_limit == 25

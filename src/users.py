@@ -9,6 +9,7 @@ from discord.ext import commands
 
 from chain import RateLimitError, create_aniketh_ai
 from chat_context import DEFAULT_HISTORY_LIMIT, build_context
+from emojis import EmojiCatalog
 from consts import NO_TOKENS, RANDOM_REPLYS
 from gambling import (
     deal_cards,
@@ -297,11 +298,17 @@ class UserCog(commands.Cog):
                 context = await build_context(
                     self.bot, message, self.chat_history_limit
                 )
+                guild_id = message.guild.id if message.guild else None
+                emojis = EmojiCatalog(self.bot.emojis, guild_id)
                 try:
-                    msg = await to_thread(create_aniketh_ai().predict, context)
+                    msg = await to_thread(
+                        create_aniketh_ai().predict, context, [emojis.tool()]
+                    )
+                    msg = emojis.expand(msg)
                 except RateLimitError:
                     msg = randChoice(NO_TOKENS)
-            await message.channel.send(msg)
+            if msg:
+                await message.channel.send(msg)
 
         for reply_message in random_messages(RANDOM_REPLYS, message.content):
             await message.reply(reply_message, mention_author=False)
